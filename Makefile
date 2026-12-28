@@ -6,7 +6,7 @@ BUILD_DIR := build/
 
 CFLAGS := -Wall -Wextra -Wpedantic -MMD -MP -std=c++20 -I$(INC_DIR)
 LDFLAGS := 
-LDLIBS := 
+LDLIBS := -lGLEW -lglfw -lGL -ldl -lpthread
 
 SRCS := $(shell find $(SRC_DIR) -name '*.cpp')
 OBJS := $(SRCS:$(SRC_DIR)%.cpp=$(BUILD_DIR)%.o)
