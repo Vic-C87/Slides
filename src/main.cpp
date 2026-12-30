@@ -1,144 +1,166 @@
-#include <GL/glew.h>
-#include <GLFW/glfw3.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/type_ptr.hpp>
+#include <SDL.h>
 #include <iostream>
+#include <cmath>
 
-// Enkel Vertex Shader (tar emot position, färg och en GLM-matris)
-const char* vertexShaderSource = R"(
-#version 330 core
-layout (location = 0) in vec3 aPos;
-layout (location = 1) in vec3 aColor;
+// Villkorad OpenGL-laddning för Android vs PC
+#ifdef __ANDROID__
+    #include <GLES3/gl32.h>
+    #include <android/log.h>
+    #define LOG_INFO(...) __android_log_print(ANDROID_LOG_INFO, "MittApp", __VA_ARGS__)
+    #define LOG_ERR(...)  __android_log_print(ANDROID_LOG_ERROR, "MittApp", __VA_ARGS__)
+#else
+    #include <glad/glad.h>
+    #define LOG_INFO(...) printf(__VA_ARGS__); printf("\n")
+    #define LOG_ERR(...)  fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n")
+#endif
 
-out vec3 ourColor;
-uniform mat4 transform;
+// Exempel på shader som fungerar på både OpenGL 4.6 (med liten header-växel) och ES 3.2
+#ifdef __ANDROID__
+    const char* glslVersion = "#version 320 es\nprecision mediump float;\n";
+#else
+    const char* glslVersion = "#version 460 core\n";
+#endif
 
-void main()
+int main(int argc, char* argv[])
 {
-    gl_Position = transform * vec4(aPos, 1.0);
-    ourColor = aColor;
-}
-)";
+    (void)argc;
+    (void)argv;
 
-// Enkel Fragment Shader (sätter pixelns färg)
-const char* fragmentShaderSource = R"(
-#version 330 core
-in vec3 ourColor;
-out vec4 FragColor;
-
-void main()
-{
-    FragColor = vec4(ourColor, 1.0);
-}
-)";
-
-int main()
-{
-    glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
-    if (!glfwInit())
+    if (SDL_Init(SDL_INIT_VIDEO) < 0)
     {
-        std::cerr << "Kunde inte initiera GLFW\n";
+        LOG_ERR("Kunde inte initiera SDL2: %s", SDL_GetError());
         return -1;
     }
 
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    // Ställ in OpenGL-profil beroende på plattform
+#ifdef __ANDROID__
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
+#else
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 6);
+#endif
 
-    GLFWwindow* window = glfwCreateWindow(800, 600, "Första triangeln med GLM", nullptr, nullptr);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+
+    // På Android ignoreras 800x600 och fönstret blir automatiskt fullskärm
+    SDL_Window* window = SDL_CreateWindow(
+        "SDL2 OpenGL & Android",
+        SDL_WINDOWPOS_CENTERED,
+        SDL_WINDOWPOS_CENTERED,
+        800,
+        600,
+        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI
+    );
+
     if (!window)
     {
-        glfwTerminate();
-        return -1;
-    }
-    glfwMakeContextCurrent(window);
-
-    glewExperimental = GL_TRUE;
-    if (glewInit() != GLEW_OK)
-    {
-        std::cerr << "Kunde inte initiera GLEW\n";
+        LOG_ERR("Kunde inte skapa SDL-fönster: %s", SDL_GetError());
+        SDL_Quit();
         return -1;
     }
 
-    // 1. Kompilera Shaders
-    unsigned int vertexShader = glCreateShader(GL_VERTEX_SHADER);
-    glShaderSource(vertexShader, 1, &vertexShaderSource, nullptr);
-    glCompileShader(vertexShader);
-
-    unsigned int fragmentShader = glCreateShader(GL_FRAGMENT_SHADER);
-    glShaderSource(fragmentShader, 1, &fragmentShaderSource, nullptr);
-    glCompileShader(fragmentShader);
-
-    unsigned int shaderProgram = glCreateProgram();
-    glAttachShader(shaderProgram, vertexShader);
-    glAttachShader(shaderProgram, fragmentShader);
-    glLinkProgram(shaderProgram);
-
-    glDeleteShader(vertexShader);
-    glDeleteShader(fragmentShader);
-
-    // 2. Data för triangeln: Position (X, Y, Z) + Färg (R, G, B)
-    float vertices[] =
+    SDL_GLContext glContext = SDL_GL_CreateContext(window);
+    if (!glContext)
     {
-        // Positioner         // Färger
-         0.0f,  0.5f, 0.0f,   1.0f, 0.0f, 0.0f, // Topp (Röd)
-        -0.5f, -0.5f, 0.0f,   0.0f, 1.0f, 0.0f, // Vänster (Grön)
-         0.5f, -0.5f, 0.0f,   0.0f, 0.0f, 1.0f  // Höger (Blå)
-    };
+        LOG_ERR("Kunde inte skapa OpenGL-kontext: %s", SDL_GetError());
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return -1;
+    }
 
-    // 3. Skapa VAO (Vertex Array Object) och VBO (Vertex Buffer Object)
-    unsigned int VBO, VAO;
-    glGenVertexArrays(1, &VAO);
-    glGenBuffers(1, &VBO);
-
-    glBindVertexArray(VAO);
-    glBindBuffer(GL_ARRAY_BUFFER, VBO);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
-
-    // Attribut 0: Position (3 floats, steg-längd 6 floats)
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
-    glEnableVertexAttribArray(0);
-
-    // Attribut 1: Färg (3 floats, börjar efter de 3 första floatsen)
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
-    glEnableVertexAttribArray(1);
-
-    // 4. Render-loop
-    while (!glfwWindowShouldClose(window))
+    // Ladda GLAD endast på PC
+#ifndef __ANDROID__
+    if (!gladLoadGLLoader((GLADloadproc)SDL_GL_GetProcAddress))
     {
-        if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
+        LOG_ERR("Kunde inte initiera GLAD");
+        return -1;
+    }
+#endif
+
+    LOG_INFO("OpenGL Version: %s", glGetString(GL_VERSION));
+
+    // Variabler för swipe-detektering (normaliserade koordinater 0.0 -> 1.0)
+    float touchStartX = 0.0f;
+    float touchStartY = 0.0f;
+    const float SWIPE_THRESHOLD = 0.12f; // Minst 12% av skärmen för att räknas som swipe
+
+    float bgR = 0.1f, bgG = 0.2f, bgB = 0.3f;
+    bool running = true;
+    SDL_Event event;
+
+    while (running)
+    {
+        while (SDL_PollEvent(&event))
         {
-            glfwSetWindowShouldClose(window, true);
+            if (event.type == SDL_QUIT)
+            {
+                running = false;
+            }
+            else if (event.type == SDL_KEYDOWN)
+            {
+                if (event.key.keysym.sym == SDLK_ESCAPE)
+                {
+                    running = false;
+                }
+            }
+            // Touch-start (Android)
+            else if (event.type == SDL_FINGERDOWN)
+            {
+                touchStartX = event.tfinger.x;
+                touchStartY = event.tfinger.y;
+            }
+            // Touch-slut -> Räkna ut swipe (Android)
+            else if (event.type == SDL_FINGERUP)
+            {
+                float dx = event.tfinger.x - touchStartX;
+                float dy = event.tfinger.y - touchStartY;
+
+                if (std::abs(dx) > std::abs(dy) && std::abs(dx) > SWIPE_THRESHOLD)
+                {
+                    if (dx > 0)
+                    {
+                        LOG_INFO("Swipe HÖGER!");
+                        bgR = 0.6f; bgG = 0.2f; bgB = 0.2f; // Röd nyans
+                    }
+                    else
+                    {
+                        LOG_INFO("Swipe VÄNSTER!");
+                        bgR = 0.2f; bgG = 0.6f; bgB = 0.2f; // Grön nyans
+                    }
+                }
+                else if (std::abs(dy) > std::abs(dx) && std::abs(dy) > SWIPE_THRESHOLD)
+                {
+                    if (dy > 0)
+                    {
+                        LOG_INFO("Swipe NER!");
+                        bgR = 0.2f; bgG = 0.2f; bgB = 0.6f; // Blå nyans
+                    }
+                    else
+                    {
+                        LOG_INFO("Swipe UPP!");
+                        bgR = 0.6f; bgG = 0.6f; bgB = 0.2f; // Gul nyans
+                    }
+                }
+            }
         }
 
-        glClearColor(0.1f, 0.1f, 0.15f, 1.0f);
+        // Uppdatera viewport om fönstret ändrar storlek eller mobilen roteras
+        int width, height;
+        SDL_GL_GetDrawableSize(window, &width, &height);
+        glViewport(0, 0, width, height);
+
+        glClearColor(bgR, bgG, bgB, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
 
-        glUseProgram(shaderProgram);
-
-        // Skapa en rotationsmatris med GLM baserat på tid
-        glm::mat4 transform = glm::mat4(1.0f);
-        transform = glm::rotate(transform, (float)glfwGetTime(), glm::vec3(0.0f, 0.0f, 1.0f));
-
-        // Skicka matrisen till shadern
-        unsigned int transformLoc = glGetUniformLocation(shaderProgram, "transform");
-        glUniformMatrix4fv(transformLoc, 1, GL_FALSE, glm::value_ptr(transform));
-
-        // Rita triangeln
-        glBindVertexArray(VAO);
-        glDrawArrays(GL_TRIANGLES, 0, 3);
-
-        glfwSwapBuffers(window);
-        glfwPollEvents();
+        SDL_GL_SwapWindow(window);
     }
 
-    // 5. Städa upp GPU-minne
-    glDeleteVertexArrays(1, &VAO);
-    glDeleteBuffers(1, &VBO);
-    glDeleteProgram(shaderProgram);
-
-    glfwDestroyWindow(window);
-    glfwTerminate();
+    SDL_GL_DeleteContext(glContext);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
     return 0;
 }
